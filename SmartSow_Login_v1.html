@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>SmartSow RTLS — Login (funcional, sin diseño)</title>
+<style>
+  /* A propósito: casi sin estilo. Esta pantalla existe para probar que el login
+     funciona, no para verse bien. El diseño viene después, sobre esta base. */
+  body{ font-family: sans-serif; padding: 30px; max-width: 480px; margin: 0 auto; }
+  input{ display:block; width:100%; padding:8px; margin-bottom:10px; font-size:14px; }
+  button{ padding:8px 16px; font-size:14px; cursor:pointer; }
+  .err{ color:#b00; font-size:13px; margin-top:8px; }
+  .ok{ color:#0a6; font-size:13px; margin-top:8px; }
+  table{ border-collapse: collapse; width:100%; margin-top:20px; }
+  td, th{ border:1px solid #ccc; padding:6px 10px; font-size:13px; text-align:left; }
+  #app{ display:none; }
+</style>
+</head>
+<body>
+
+<h2>SmartSow RTLS</h2>
+<p><em>Semana 2 · Login funcional (sin diseño todavía)</em></p>
+
+<!-- ---------- Pantalla de login ---------- -->
+<div id="loginBox">
+  <h3>Iniciar sesión</h3>
+  <input id="email" type="email" placeholder="correo (ej. operario@demo.com)">
+  <input id="password" type="password" placeholder="contraseña">
+  <button id="btnLogin">Entrar</button>
+  <div id="loginMsg"></div>
+</div>
+
+<!-- ---------- Contenido protegido (solo si hay sesión) ---------- -->
+<div id="app">
+  <p>Sesión activa como: <strong id="userEmail"></strong> <button id="btnLogout">Cerrar sesión</button></p>
+  <h3>Cerdas registradas (tiempo real)</h3>
+  <table>
+    <thead><tr><th>Arete</th><th>Corral</th><th>Estado</th><th>Grupo</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL = 'https://elcftwvpnhgxmpxhlicz.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVsY2Z0d3ZwbmhneG1weGhsaWN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5MjEzOTYsImV4cCI6MjEwMjQ5NzM5Nn0._TyYFWGLe1pyqs-F_n_ec5tDDi3Jqgk7dvSZP8kS8ak';
+const { createClient } = supabase;
+const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const loginBox = document.getElementById('loginBox');
+const appBox = document.getElementById('app');
+const loginMsg = document.getElementById('loginMsg');
+const userEmailEl = document.getElementById('userEmail');
+const rowsEl = document.getElementById('rows');
+let channel = null;
+
+// ---------------------------------------------------------
+// PASO 1: función de login — le pide a Supabase que verifique
+// el correo y contraseña contra los usuarios reales que creaste.
+// ---------------------------------------------------------
+async function login(){
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  loginMsg.textContent = 'Verificando...';
+  loginMsg.className = '';
+
+  const { data, error } = await db.auth.signInWithPassword({ email, password });
+
+  if(error){
+    loginMsg.textContent = 'Error: ' + error.message;
+    loginMsg.className = 'err';
+    return;
+  }
+  loginMsg.textContent = '';
+  mostrarApp(data.user);
+}
+
+async function logout(){
+  await db.auth.signOut();
+  if(channel) db.removeChannel(channel);
+  appBox.style.display = 'none';
+  loginBox.style.display = 'block';
+  document.getElementById('email').value = '';
+  document.getElementById('password').value = '';
+}
+
+function mostrarApp(user){
+  loginBox.style.display = 'none';
+  appBox.style.display = 'block';
+  userEmailEl.textContent = user.email;
+  cargarCerdas();
+  suscribirCambios();
+}
+
+async function cargarCerdas(){
+  const { data, error } = await db.from('cerdas').select('*');
+  if(error){
+    rowsEl.innerHTML = `<tr><td colspan="4">Error leyendo datos: ${error.message}</td></tr>`;
+    return;
+  }
+  rowsEl.innerHTML = data.map(c => `
+    <tr><td>${c.numero_arete ?? '—'}</td><td>${c.corral ?? '—'}</td><td>${c.bateria ?? '—'}</td><td>${c.grupo_inseminacion ?? '—'}</td></tr>
+  `).join('');
+}
+
+function suscribirCambios(){
+  channel = db.channel('cambios-en-cerdas-login')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'cerdas' }, () => cargarCerdas())
+    .subscribe();
+}
+
+// ---------------------------------------------------------
+// PASO 2: al cargar la página, revisar si ya había una sesión
+// activa (para no pedir login de nuevo si ya habías entrado).
+// ---------------------------------------------------------
+db.auth.getSession().then(({ data }) => {
+  if(data.session){
+    mostrarApp(data.session.user);
+  }
+});
+
+document.getElementById('btnLogin').addEventListener('click', login);
+document.getElementById('btnLogout').addEventListener('click', logout);
+</script>
+</body>
+</html>
